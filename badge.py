@@ -5,6 +5,12 @@ import sys
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+USAGE = "python3 badge.py <username> <name> <image/imageurl> <urlsite> <theme[dark/light]> <font>"
+
+if len(sys.argv) != 7:
+    print("Uso: " + USAGE)
+    sys.exit(1)
+
 username = sys.argv[1]
 name = sys.argv[2]
 profile_pic = sys.argv[3]
@@ -15,9 +21,18 @@ result = "result"
 
 bg_w, bg_h = (1080, 1920)
 
-if not os.path.exists(custom_font) or not os.path.isfile(custom_font):
-    print("Error: %s is not a file" % custom_font[-4:])
-    sys.exit()
+# Pillow 10 ha rimosso Image.ANTIALIAS
+RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
+
+if not os.path.isfile(custom_font):
+    print("Errore: il font %s non esiste" % custom_font)
+    sys.exit(1)
+
+
+def text_width(font, text):
+    """Larghezza del testo (font.getsize non esiste più da Pillow 10)."""
+    left, _, right, _ = font.getbbox(text)
+    return right - left
 
 
 def make_background(color, img, img1, colorA, colorB):
@@ -76,6 +91,10 @@ def makeQR(fill_color, back_color):
     qr.add_data(url)
     qr.make()
     img = qr.make_image(fill_color=fill_color, back_color=back_color)
+    # qrcode >= 7 restituisce un wrapper: serve l'immagine Pillow vera
+    if hasattr(img, "get_image"):
+        img = img.get_image()
+    img = img.convert("RGB")
     w, h = img.size
     offset = ((bg_w - w) // 2, 1140)
     background.paste(img, offset)
@@ -91,8 +110,8 @@ def addText(color, colorA):
     font_name = ImageFont.truetype(str(custom_font), 80)
     font_username = ImageFont.truetype(str(custom_font), 60)
 
-    w, h = font_name.getsize(label_name)
-    w1, h1 = font_username.getsize(label_username)
+    w = text_width(font_name, label_name)
+    w1 = text_width(font_username, label_username)
 
     draw.text(((bg_w - w) // 2, 740), label_name, color, font=font_name)
     draw.text(((bg_w - w1) // 2, 860), label_username, colorA, font=font_username)
@@ -102,18 +121,19 @@ def addText(color, colorA):
 
 def crop_to_circle_add():
     background = Image.open(result + ".png", "r")
-    try:
-        response = requests.get(profile_pic)
-        img = Image.open(BytesIO(response.content))
-    except:
+    if os.path.isfile(profile_pic):
         img = Image.open(profile_pic)
+    else:
+        response = requests.get(profile_pic, timeout=20)
+        response.raise_for_status()
+        img = Image.open(BytesIO(response.content))
 
-    img = img.resize((320, 320), Image.ANTIALIAS)
+    img = img.convert("RGB").resize((320, 320), RESAMPLE)
     bigsize = (img.size[0] * 3, img.size[1] * 3)
     mask = Image.new("L", bigsize, 0)
     draw = ImageDraw.Draw(mask)
     draw.ellipse((0, 0) + bigsize, fill=255)
-    mask = mask.resize(img.size, Image.ANTIALIAS)
+    mask = mask.resize(img.size, RESAMPLE)
     img.putalpha(mask)
 
     offset = ((bg_w - img.size[0]) // 2, 400)
